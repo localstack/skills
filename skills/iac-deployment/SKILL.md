@@ -14,7 +14,7 @@ Deploy AWS infrastructure to LocalStack using popular IaC tools including Terraf
 - Deploy CloudFormation stacks
 - Build and deploy AWS SAM applications
 - Execute Pulumi programs against LocalStack
-- Validate infrastructure before deployment
+- Detect the IaC tool in a workspace, and find resources that LocalStack or your license does not support, before deploying (`lstk deploy detect`)
 
 ## Prerequisites
 
@@ -25,17 +25,86 @@ Deploy AWS infrastructure to LocalStack using popular IaC tools including Terraf
 
 ## Check before deploying
 
-`lstk deploy detect` scans a workspace without deploying and reports which IaC tool it uses and which resources LocalStack — or your license — does not support. Run it first on an unfamiliar project:
+Before you deploy, or edit IaC in a project you have not seen yet, run `lstk deploy detect`. It deploys nothing. It scans the workspace for Terraform, CDK, and SAM/CloudFormation, then reports which tool the project uses and which resources will not deploy.
+
+Detection looks for the standard files in their usual places: `.tf` files, `cdk.json`, a `cdk.out` that `cdk synth` produced, and SAM/CloudFormation templates. It may miss IaC kept anywhere else, for example templates with unusual names, IaC generated at build time, or tools other than these three. Treat the result as a strong hint, not proof. If it disagrees with what the project's files, README, or build scripts show, trust what you can see and pass `--tool` or `--template` explicitly.
+
+Use the global `--json` flag so you can parse the result:
 
 ```bash
-lstk deploy detect --dir ./infra
-lstk deploy detect --dir ./infra --unsupported   # list every unsupported resource
-lstk deploy detect --dir ./infra --explain       # show the evidence behind the decision
+lstk --json deploy detect --unsupported                # current directory
+lstk --json deploy detect --dir ./infra --unsupported
+lstk --json deploy detect --dir ./infra --explain      # adds the evidence behind the decision
+```
+
+| Flag | Effect |
+|------|--------|
+| `--dir <path>` | Workspace to scan (default: current directory) |
+| `--unsupported` | Adds `data.support.resources`, one entry per resource that will not deploy |
+| `--explain` | Adds `data.signals`: each file, line, and rule that matched. Use it when the detected tool is unexpected. |
+
+Start the emulator first (`lstk start`). Your license can only be checked against a running emulator. If none is running, the scan still flags resources that LocalStack does not emulate at all. Resources that need a higher plan are then counted as `supported`, and `licenseChecked` is `false`.
+
+### Reading the JSON
+
+```json
+{
+  "status": "ok",
+  "data": {
+    "tools": ["terraform"],
+    "matches": [{ "tool": "terraform", "path": "." }],
+    "support": {
+      "applicable": true,
+      "tool": "terraform",
+      "analyzed": 3, "supported": 1, "unsupported": 1, "noLicense": 1,
+      "licenseChecked": true,
+      "modules": { "analyzed": 1, "notAnalyzed": [] },
+      "resources": [
+        { "address": "aws_appflow_flow.x", "type": "aws_appflow_flow",
+          "file": "main.tf", "line": 7, "status": "unsupported" },
+        { "address": "aws_eks_cluster.c", "type": "aws_eks_cluster",
+          "file": "main.tf", "line": 10, "status": "no_license" }
+      ]
+    }
+  },
+  "warnings": [],
+  "error": null
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `data.tools` | IaC tools found at the top level of `--dir`: `terraform`, `cdk`, `sam` (SAM and plain CloudFormation both report `sam`). There can be more than one. |
+| `data.matches[]` | Every IaC location found, including subdirectories. `path` is relative to `--dir`; SAM matches also give the `template`. |
+| `support.applicable` | `false` means nothing was analyzed. `support.reason` says why. |
+| `support.unsupported` | Resources that LocalStack does not emulate |
+| `support.noLicense` | Resources that LocalStack emulates but your current plan does not include. This is only meaningful when `licenseChecked` is `true`. |
+| `support.resources[]` | Present only with `--unsupported`. Each entry has the IaC `address`, resource `type`, `file`, `line`, and a `status` of `unsupported` or `no_license`. |
+| `support.modules.notAnalyzed[]` | Parts that were not scanned. For Terraform these are `module` blocks, local ones included. For CDK it is `cdk.out` when it has not been synthesized. |
+
+On failure, `status` is `"error"`, the exit code is non-zero, and `error.code` / `error.message` explain why (for example `IAC_FILE_NOT_FOUND` for a bad `--dir`).
+
+### Acting on the result
+
+- **`tools` has one entry.** Deploy with that tool, either with `lstk deploy --dir <path>` or with the per-tool commands below.
+- **`tools` is empty, but `matches` lists subdirectories.** The IaC lives below `--dir`, as in a monorepo with `infra/` and `api/`. Run detect again with `--dir <match.path>` for each match, because support is analyzed only at the top level of `--dir`.
+- **`tools` and `matches` are both empty.** No Terraform, CDK, or SAM/CloudFormation was found in the standard places. That does not prove the project has no IaC, so look through the workspace yourself before you conclude anything. Pulumi is not detected, so check for a `Pulumi.yaml` and see [Pulumi](#pulumi). If the user expected IaC here, run with `--explain`: its `signals` include parse errors, such as a `.tf` file that is not valid HCL.
+- **`tools` has more than one entry.** Ask the user which tool to deploy with, then pass `--tool`.
+- **`unsupported > 0`.** Before deploying, tell the user which resources will fail, quoting `type`, `file`, and `line`. Ask whether to deploy anyway, remove or stub those resources, or put them behind a variable or condition for local runs.
+- **`noLicense > 0`.** These resources need a higher LocalStack plan. Name them, then let the user decide: upgrade, or exclude them locally.
+- **`modules.notAnalyzed` is not empty.** A count of zero does not prove the stack is clear. For a CDK app, run `lstk cdk synth` and then detect again. For a local Terraform module, run detect with `--dir` set to the module's `source` path. Report remote modules as unchecked.
+- **`licenseChecked` is `false`.** Start the emulator and run detect again before you tell the user that no resource needs a license.
+
+Quick summaries with `jq`:
+
+```bash
+lstk --json deploy detect --unsupported | jq '.data.support | {tools, unsupported, noLicense, licenseChecked}'
+lstk --json deploy detect --unsupported | jq -r '.data.support.resources[] | "\(.status)\t\(.type)\t\(.file):\(.line)"'
 ```
 
 ## One-command deploy
 
-`lstk deploy` detects the tool (Terraform, CDK, or SAM/CloudFormation) and runs it through the matching `lstk` proxy:
+`lstk deploy` detects the tool the same way `lstk deploy detect` does (Terraform, CDK, or SAM/CloudFormation), then runs it through the matching `lstk` proxy:
 
 ```bash
 lstk deploy                              # current directory
