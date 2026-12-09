@@ -11,7 +11,7 @@ This repository contains a collection of AI skills designed to help developers w
 | Skill | Description |
 |-------|-------------|
 | [localstack-lifecycle](skills/localstack-lifecycle/) | Manage the emulator lifecycle with `lstk` (start, stop, status, restart, reset, doctor) |
-| [iac-deployment](skills/iac-deployment/) | Deploy infrastructure using `lstk deploy`, Terraform, CDK, CloudFormation, SAM, and Pulumi |
+| [iac-deployment](skills/iac-deployment/) | Detect the IaC in a workspace and flag unsupported resources (`lstk deploy detect`), then deploy with `lstk deploy`, Terraform, CDK, CloudFormation, SAM, or Pulumi |
 | [infrastructure-testing](skills/infrastructure-testing/) | Deploy IaC, validate every resource against live state, and write integration tests |
 | [state-management](skills/state-management/) | Save, load, inspect, and reset LocalStack state with snapshots and Cloud Pods |
 | [logs-analysis](skills/logs-analysis/) | Analyze LocalStack logs, identify errors, and debug issues |

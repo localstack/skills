@@ -17,10 +17,10 @@ Inputs to settle first (ask only for what you cannot infer):
 ## Phase 0: Preflight
 
 1. `lstk status`. Start the emulator if it is not running; restart the existing one for a clean slate — run one emulator, never a second.
-2. Detect the framework when `auto`: `lstk deploy detect --dir <path> --unsupported` reports the tool **and** any resources LocalStack or your license does not support. Otherwise: `cdk.json` → CDK, `*.tf` → Terraform, `template.yaml` + `samconfig.toml` → SAM, other templates → CloudFormation.
+2. Run `lstk --json deploy detect --dir <path> --unsupported`, with the emulator running so that license limits are checked. Use `data.tools` as the framework when it is `auto`. Every entry in `data.support.resources[]` is a resource you can already mark ⛔ **unsupported** (`status` is `unsupported` or `no_license`). Do not deploy it, and do not write tests that expect it to exist. If `tools` is empty but `matches` lists subdirectories, run detect again on the right `path`. Resources inside anything listed in `support.modules.notAnalyzed` were not checked. The `localstack-deploy` skill describes every field. Detection checks only the standard files and locations, so it can miss IaC. If it finds nothing, or its answer does not match the project, fall back to the files: `cdk.json` → CDK, `*.tf` → Terraform, `template.yaml` + `samconfig.toml` → SAM, other templates → CloudFormation, `Pulumi.yaml` → Pulumi (which detect never reports).
 3. Read the IaC and build the **resource graph**: logical ID, resource type, key configuration, and edges between resources.
 
-Done when you have reported the framework, resource count, unsupported resources, and the graph. Ask before going further if the framework is ambiguous or the stack declares more than 50 resources.
+Done when you have reported the framework, the resource count, the unsupported and unlicensed resources (with file and line), and the graph. Ask before going further if the framework is ambiguous or the stack declares more than 50 resources.
 
 ## Phase 1: Deploy and validate
 
