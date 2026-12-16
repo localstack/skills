@@ -1,6 +1,6 @@
 ---
 name: localstack
-description: Manage the LocalStack emulator lifecycle with the lstk CLI. Use when users need to start, stop, restart, reset, or check status of LocalStack (AWS, Snowflake, or Azure emulator), configure LocalStack environment variables, diagnose a machine where LocalStack will not start, or troubleshoot LocalStack container issues.
+description: Manage the LocalStack emulator lifecycle with the lstk CLI. Use when users need to start, stop, restart, reset, or check status of LocalStack (AWS, Snowflake, or Azure emulator), configure LocalStack environment variables, diagnose a machine where LocalStack will not start, troubleshoot LocalStack container issues, or when lstk or docker cannot reach Docker from inside an agent sandbox.
 ---
 
 # LocalStack Lifecycle Management
@@ -214,10 +214,30 @@ These work with an `lstk`-managed emulator through the gateway's HTTP APIs or th
 
 For coverage questions ("is X supported?") and configuration details, search https://docs.localstack.cloud. Per-service coverage lives under `/aws/services/<service>/`; Snowflake and Azure have their own sections (`/snowflake/`, `/azure/`). Check there before working around an error that might be an unsupported feature.
 
+## Running inside an agent sandbox
+
+Coding agents often run shell commands in a sandbox. Codex's default sandbox on macOS, for example, blocks the Docker socket and network connections. Inside such a sandbox `lstk` reports:
+
+```
+Error: Docker is not available
+  cannot connect to Docker daemon: permission denied while trying to connect to the docker API at unix:///var/run/docker.sock
+  ==> Start Docker Desktop: open -a Docker
+```
+
+With `--json`, the error code is `RUNTIME_UNAVAILABLE`. `docker` fails the same way, and `awslocal` gets a refused connection to `localhost:4566`. Docker and LocalStack may be running fine: **"permission denied" on the socket means the sandbox blocked it**, so ignore the "Start Docker Desktop" hint. A stopped Docker usually says the daemon isn't running, or "no such file or directory" for the socket.
+
+Before telling the user that Docker is not running:
+
+1. If the LocalStack MCP server is available, use its tools for the step: `localstack-management` (start, stop, restart, status), `localstack-aws-client` (AWS CLI commands) and `localstack-deployer` (CDK, Terraform, SAM, CloudFormation). The agent starts the MCP server itself, so it is usually outside the shell sandbox.
+2. Otherwise, rerun the same command outside the sandbox. Most agents ask the user to approve this; give a one-line reason, such as "LocalStack needs the Docker socket, which the sandbox blocks".
+3. Only if the command also fails outside the sandbox is Docker really unavailable. Then continue with the troubleshooting below.
+
+To avoid the approval each time, the user can allow the Docker socket and local network access in their agent's sandbox settings. That is the user's decision: explain it, and don't edit the agent's configuration yourself. In Codex, a permissions profile in `~/.codex/config.toml` with `[permissions.<name>.network] enabled = true` does it; `[sandbox_workspace_write] network_access = true` does not open the socket.
+
 ## Troubleshooting
 
 - **Start fails or activation hangs**: run `lstk doctor` — it diagnoses blocked DNS/HTTPS to the LocalStack API, intercepting proxies, the container engine, and low memory or disk.
-- **`Error: runtime not healthy`**: Docker is not running. Start Docker Desktop or the daemon, or set `DOCKER_HOST` for a custom socket.
+- **`Error: Docker is not available` or `runtime not healthy`**: `lstk` cannot reach Docker. With "permission denied" in the details, you are probably in an agent sandbox: see [Running inside an agent sandbox](#running-inside-an-agent-sandbox) first. Otherwise Docker is not running: start Docker Desktop or the daemon, or set `DOCKER_HOST` for a custom socket.
 - **Port 443 conflict**: set `GATEWAY_LISTEN = "0.0.0.0:4566"` in an environment profile so only 4566 is bound.
 - **Auth errors in CI**: set `LOCALSTACK_AUTH_TOKEN` before `lstk start`; a TTY-less environment cannot run the browser flow.
 - **Stale license**: `lstk logout && lstk login`.
